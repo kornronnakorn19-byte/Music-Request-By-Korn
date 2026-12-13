@@ -1103,12 +1103,15 @@
             const fallback = document.getElementById('host-embed-fallback');
 
             if (!song || !song.videoId) {
-                if (idleScreen) idleScreen.classList.remove('hidden');
                 if (iframe) {
                     iframe.classList.add('hidden');
+                    try { iframe.contentWindow?.location?.replace('about:blank'); } catch (e) {}
+                    iframe.src = 'about:blank';
+                    iframe.removeAttribute('src');
                     iframe.src = '';
                 }
                 if (fallback) fallback.classList.add('hidden');
+                if (idleScreen) idleScreen.classList.remove('hidden');
                 return;
             }
 
@@ -1702,6 +1705,8 @@
             const activeMemberCount = Array.isArray(roomState.members) ? roomState.members.length : 0;
             const displayOnline = activeMemberCount > 0 ? activeMemberCount : (roomState.onlineCount || 0);
             if (onlineText) onlineText.textContent = `${displayOnline} ออนไลน์`;
+
+            const np = roomState.nowPlaying || null;
             const npTitle = document.getElementById('now-playing-title');
             const npReq = document.getElementById('now-playing-requester');
             const guestNpSummary = document.getElementById('guest-now-playing-summary');
@@ -1788,7 +1793,6 @@
 
             // ล้างเพลงและคิวเก่าค้างเมื่อเข้าหน้าเว็บใหม่ เพื่อให้เริ่มห้องสดใหม่ไม่ค้างเพลงเก่า
             resetStaleSongsForFreshSession(getRoomCode());
-
             if (params.get('admin') === '1' || params.get('a') === '1') {
                 initHostMode(false);
                 switchMode('admin');
