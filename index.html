@@ -1338,51 +1338,55 @@
             }
 
             isPeerHostRegistered = false;
-            peer = new Peer(hostPeerId, { debug: 0 });
-            peer.on('open', () => {
-                isPeerHostRegistered = true;
-                broadcastRoomState();
-            });
-            peer.on('connection', (conn) => {
-                hostConnections.set(conn.peer, conn);
-                roomState.onlineCount = Math.max(1, hostConnections.size + 1);
-                broadcastRoomState();
+            try {
+                peer = new Peer(hostPeerId, { debug: 0 });
+                peer.on('open', () => {
+                    isPeerHostRegistered = true;
+                    broadcastRoomState();
+                });
+                peer.on('connection', (conn) => {
+                    hostConnections.set(conn.peer, conn);
+                    roomState.onlineCount = Math.max(1, hostConnections.size + 1);
+                    broadcastRoomState();
 
-                conn.on('data', (msg) => {
-                    if (!msg || typeof msg !== 'object') return;
-                    if (msg.type === 'REQUEST_STATE') {
-                        conn.send({ type: 'STATE_SYNC', state: roomState });
-                    } else if (msg.type === 'REGISTER_MEMBER' && msg.payload) {
-                        registerOrTouchMember(msg.payload.name, msg.payload.sid, conn.peer);
+                    conn.on('data', (msg) => {
+                        if (!msg || typeof msg !== 'object') return;
+                        if (msg.type === 'REQUEST_STATE') {
+                            conn.send({ type: 'STATE_SYNC', state: roomState });
+                        } else if (msg.type === 'REGISTER_MEMBER' && msg.payload) {
+                            registerOrTouchMember(msg.payload.name, msg.payload.sid, conn.peer);
+                            broadcastRoomState();
+                            renderAllUI();
+                        } else if (msg.type === 'ADD_SONG' && msg.payload) {
+                            enqueueSongOnHost(msg.payload);
+                        } else if (msg.type === 'STATE_SYNC' && msg.state && isAdminAuthenticated) {
+                            applyIncomingState(msg.state, true);
+                            broadcastRoomState();
+                        }
+                    });
+
+                    const cleanupConn = () => {
+                        const closedMember = Array.isArray(roomState.members)
+                            ? roomState.members.find(m => m.peerId === conn.peer)
+                            : null;
+                        if (closedMember && Array.isArray(roomState.members)) {
+                            roomState.members = roomState.members.filter(m => m.peerId !== conn.peer);
+                        }
+                        hostConnections.delete(conn.peer);
+                        clearQueueWhenRoomEmpty(false);
+                        roomState.onlineCount = Array.isArray(roomState.members) ? roomState.members.length : 0;
                         broadcastRoomState();
                         renderAllUI();
-                    } else if (msg.type === 'ADD_SONG' && msg.payload) {
-                        enqueueSongOnHost(msg.payload);
-                    } else if (msg.type === 'STATE_SYNC' && msg.state && isAdminAuthenticated) {
-                        applyIncomingState(msg.state, true);
-                        broadcastRoomState();
-                    }
+                    };
+                    conn.on('close', cleanupConn);
+                    conn.on('error', cleanupConn);
                 });
-
-                const cleanupConn = () => {
-                    const closedMember = Array.isArray(roomState.members)
-                        ? roomState.members.find(m => m.peerId === conn.peer)
-                        : null;
-                    if (closedMember && Array.isArray(roomState.members)) {
-                        roomState.members = roomState.members.filter(m => m.peerId !== conn.peer);
-                    }
-                    hostConnections.delete(conn.peer);
-                    clearQueueWhenRoomEmpty(false);
-                    roomState.onlineCount = Array.isArray(roomState.members) ? roomState.members.length : 0;
-                    broadcastRoomState();
-                    renderAllUI();
-                };
-                conn.on('close', cleanupConn);
-                conn.on('error', cleanupConn);
-            });
-            peer.on('error', () => {
+                peer.on('error', () => {
+                    isPeerHostRegistered = false;
+                });
+            } catch (e) {
                 isPeerHostRegistered = false;
-            });
+            }
         }
 
         function switchMode(targetMode, bypassUnlockCheck = false) {
@@ -1410,7 +1414,14 @@
                     openGuestNameModal(true);
                 }
             } else if (targetMode === 'admin') {
-                initHostMode(false);
+                setupSyncChannelForRoom(getRoomCode());
+                const savedSnapshot = loadRoomSnapshot(getRoomCode());
+                if (savedSnapshot && (!savedSnapshot.updatedAt || savedSnapshot.updatedAt >= roomState.updatedAt)) {
+                    roomState = { ...roomState, ...savedSnapshot, roomCode: getRoomCode() };
+                }
+                if (isAdminAuthenticated) {
+                    initHostMode(true);
+                }
             }
 
             renderAllUI();
@@ -1450,7 +1461,7 @@
         }
 
         function handleAdminLoginSubmit(event) {
-            event.preventDefault();
+            if (event) event.preventDefault();
             const input = document.getElementById('admin-passcode-input');
             const code = String(input ? input.value : '').trim();
             if (code !== ADMIN_PASSCODE) {
@@ -1459,6 +1470,7 @@
             }
             isAdminAuthenticated = true;
             isHostUnlocked = true;
+            currentMode = 'admin';
             if (input) input.value = '';
             initHostMode(true);
             renderAllUI();
@@ -1793,6 +1805,7 @@
 
             // ล้างเพลงและคิวเก่าค้างเมื่อเข้าหน้าเว็บใหม่ เพื่อให้เริ่มห้องสดใหม่ไม่ค้างเพลงเก่า
             resetStaleSongsForFreshSession(getRoomCode());
+
             if (params.get('admin') === '1' || params.get('a') === '1') {
                 initHostMode(false);
                 switchMode('admin');
