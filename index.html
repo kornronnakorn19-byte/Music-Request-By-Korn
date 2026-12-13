@@ -1,3 +1,4 @@
+```html
 <!DOCTYPE html>
 <html lang="th" class="dark">
 <head>
@@ -131,6 +132,10 @@
                 </div>
 
                 <div class="flex items-center gap-2 flex-wrap">
+                    <button onclick="toggleCarFullscreen()" type="button"
+                        class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-300 transition">
+                        เต็มจอรถ
+                    </button>
                     <button id="btn-admin-car-code" onclick="openCarCodeModal(true)" type="button"
                         class="hidden px-3 py-1.5 rounded-xl bg-dark-850 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 transition">
                         ตั้งค่ารหัสจอบนรถ (Admin)
@@ -138,7 +143,7 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div id="car-fullscreen-stage" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start rounded-2xl">
                 <!-- Video Window Column -->
                 <div class="lg:col-span-8">
                     <div class="rounded-2xl bg-dark-900 border border-zinc-800/90 p-3 sm:p-4 space-y-3">
@@ -465,6 +470,9 @@
         let hostConnections = new Map();
         let clientConn = null;
         let syncChannel = null;
+        let isPeerHostRegistered = false;
+        let clientReconnectTimer = null;
+        let statePollTimer = null;
 
         let roomState = {
             roomCode: DEFAULT_CAR_CODE,
@@ -963,13 +971,65 @@
 
             if (isHost) {
                 enqueueSongOnHost(song);
-            } else if (clientConn && clientConn.open) {
-                clientConn.send({ type: 'ADD_SONG', payload: song });
-                showToast('ส่งคำขอเพลงไปที่หน้าจอหลักแล้ว', 'success');
             } else {
-                registerOrTouchMember(song.requestedBy, song.requesterSid, null);
-                enqueueSongOnHost(song);
-                showToast('เพิ่มเพลงเข้าคิวเรียบร้อย', 'success');
+                // อัปเดตคิวและส่งไปหา Host ผ่านทั้ง PeerJS และ BroadcastChannel/localStorage แบบเรียลไทม์
+                registerOrTouchMember(song.requestedBy, song.requesterSid, clientConn?.peer || null);
+                if (!roomState.nowPlaying) {
+                    roomState.nowPlaying = song;
+                } else if (roomState.queue.length < MAX_QUEUE_SONGS) {
+                    roomState.queue.push(song);
+                }
+                roomState.updatedAt = Date.now();
+                saveRoomSnapshot(roomState);
+                renderAllUI();
+
+                if (clientConn && clientConn.open) {
+                    clientConn.send({ type: 'ADD_SONG', payload: song });
+                } else {
+                    connectClientToHost(true);
+                }
+                if (syncChannel) {
+                    try {
+                        syncChannel.postMessage({ type: 'ADD_SONG', payload: song });
+                    } catch (e) {}
+                }
+                showToast('ส่งคำขอเพลงแบบเรียลไทม์แล้ว', 'success');
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container || !message) return;
+            const colorMap = {
+                success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200',
+                error: 'bg-rose-950/95 border-rose-500/40 text-rose-200',
+                info: 'bg-zinc-900/95 border-zinc-700 text-zinc-100'
+            };
+            const toast = document.createElement('div');
+            toast.className = `px-4 py-2.5 rounded-xl border text-xs font-semibold shadow-lg transition-all ${colorMap[type] || colorMap.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 250);
+            }, 2600);
+        }
+
+        function toggleCarFullscreen() {
+            const stage = document.getElementById('car-fullscreen-stage') || document.getElementById('host-view');
+            if (!stage) return;
+            if (!document.fullscreenElement) {
+                if (stage.requestFullscreen) {
+                    stage.requestFullscreen().catch(() => {
+                        stage.classList.toggle('fixed');
+                        stage.classList.toggle('inset-0');
+                        stage.classList.toggle('z-50');
+                        stage.classList.toggle('bg-dark-950');
+                        stage.classList.toggle('p-4');
+                    });
+                }
+            } else if (document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
             }
         }
 
@@ -996,181 +1056,86 @@
             const idleScreen = document.getElementById('host-idle-screen');
             const iframe = document.getElementById('direct-youtube-iframe');
             const fallback = document.getElementById('host-embed-fallback');
+
             if (!song || !song.videoId) {
-                if (iframe) {
-                    iframe.src = '';
-                    iframe.classList.add('hidden');
-                }
-                if (fallback) {
-                    fallback.classList.add('hidden');
-                    fallback.classList.remove('flex');
-                }
                 if (idleScreen) idleScreen.classList.remove('hidden');
+                if (iframe) {
+                    iframe.classList.add('hidden');
+                    iframe.src = '';
+                }
+                if (fallback) fallback.classList.add('hidden');
                 return;
             }
 
             if (idleScreen) idleScreen.classList.add('hidden');
-            if (fallback) {
-                fallback.classList.add('hidden');
-                fallback.classList.remove('flex');
-            }
+            if (fallback) fallback.classList.add('hidden');
             if (iframe) {
+                const embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(song.videoId)}?autoplay=1&rel=0&playsinline=1`;
+                if (iframe.src !== embedUrl) {
+                    iframe.src = embedUrl;
+                }
                 iframe.classList.remove('hidden');
-                const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(song.videoId)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
-                iframe.src = embedUrl;
-                iframe.onerror = () => showEmbedFallback(song, 'คลิปนี้ไม่รองรับการเล่นแบบฝังบนหน้าเว็บนี้');
             }
         }
 
-        function showEmbedFallback(song, reason) {
-            const iframe = document.getElementById('direct-youtube-iframe');
-            const fallback = document.getElementById('host-embed-fallback');
-            const thumb = document.getElementById('fallback-thumb');
-            const title = document.getElementById('fallback-title');
-            const reasonEl = document.getElementById('fallback-reason');
-            if (iframe) {
-                iframe.src = '';
-                iframe.classList.add('hidden');
-            }
-            if (thumb && song && song.thumbnail) {
-                thumb.src = song.thumbnail;
-                thumb.style.display = 'block';
-            }
-            if (title && song) title.textContent = song.title || '';
-            if (reasonEl && reason) reasonEl.textContent = reason;
-            if (fallback) {
-                fallback.classList.remove('hidden');
-                fallback.classList.add('flex');
+        function loadRoomSnapshot(code) {
+            try {
+                const raw = localStorage.getItem(`${ROOM_PREFIX}${code}`);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== 'object') return null;
+                return {
+                    roomCode: code,
+                    nowPlaying: parsed.nowPlaying || null,
+                    queue: Array.isArray(parsed.queue) ? parsed.queue : [],
+                    members: Array.isArray(parsed.members) ? parsed.members : [],
+                    kickedUsers: Array.isArray(parsed.kickedUsers) ? parsed.kickedUsers : [],
+                    onlineCount: Number(parsed.onlineCount) || 1,
+                    updatedAt: Number(parsed.updatedAt) || 0
+                };
+            } catch (e) {
+                return null;
             }
         }
 
-        function canControlPlayback() {
-            return Boolean(isHost || isAdminAuthenticated);
+        function saveRoomSnapshot(stateObj) {
+            try {
+                localStorage.setItem(`${ROOM_PREFIX}${getRoomCode()}`, JSON.stringify({
+                    ...stateObj,
+                    roomCode: getRoomCode(),
+                    updatedAt: Date.now()
+                }));
+            } catch (e) {}
         }
 
-        function playNextSong() {
-            if (!canControlPlayback()) {
-                showToast('การข้ามเพลงสงวนสิทธิ์เฉพาะผู้ดูแลระบบครับ', 'error');
-                return;
+        function applyIncomingState(incoming, forceVideoSync = false) {
+            if (!incoming || typeof incoming !== 'object') return;
+            const prevNowId = roomState.nowPlaying ? roomState.nowPlaying.id || roomState.nowPlaying.videoId : null;
+            const nextNowId = incoming.nowPlaying ? incoming.nowPlaying.id || incoming.nowPlaying.videoId : null;
+
+            roomState = {
+                roomCode: getRoomCode(),
+                nowPlaying: incoming.nowPlaying || null,
+                queue: Array.isArray(incoming.queue) ? incoming.queue : [],
+                members: Array.isArray(incoming.members) ? incoming.members : [],
+                kickedUsers: Array.isArray(incoming.kickedUsers) ? incoming.kickedUsers : [],
+                onlineCount: Number(incoming.onlineCount) || Math.max(1, hostConnections.size + 1),
+                updatedAt: Number(incoming.updatedAt) || Date.now()
+            };
+
+            saveRoomSnapshot(roomState);
+            checkIfCurrentUserKicked();
+
+            if (isHost && (forceVideoSync || prevNowId !== nextNowId)) {
+                playVideoById(roomState.nowPlaying);
             }
-            const nextSong = roomState.queue.shift() || null;
-            roomState.nowPlaying = nextSong;
-            playVideoById(nextSong);
-            broadcastRoomState();
             renderAllUI();
-        }
-
-        function removeSongFromQueue(index) {
-            if (!canControlPlayback()) {
-                showToast('เฉพาะผู้ดูแลระบบเท่านั้นที่ลบเพลงออกจากคิวได้', 'error');
-                return;
-            }
-            if (index >= 0 && index < roomState.queue.length) {
-                const removed = roomState.queue.splice(index, 1)[0];
-                broadcastRoomState();
-                renderAllUI();
-                showToast(`ลบเพลง "${removed ? removed.title : ''}" ออกจากคิวแล้ว`, 'info');
-            }
-        }
-
-        function kickUserFromRoom(memberIndex) {
-            if (!isAdminAuthenticated && !isHost) {
-                showToast('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่นำคนออกจากห้องได้', 'error');
-                return;
-            }
-            if (!Array.isArray(roomState.members) || memberIndex < 0 || memberIndex >= roomState.members.length) {
-                return;
-            }
-            const target = roomState.members[memberIndex];
-            roomState.members.splice(memberIndex, 1);
-
-            if (!Array.isArray(roomState.kickedUsers)) roomState.kickedUsers = [];
-            const alreadyKicked = roomState.kickedUsers.some(
-                k => (target.sid && k.sid === target.sid) || (target.name && k.name === target.name)
-            );
-            if (!alreadyKicked) {
-                roomState.kickedUsers.push({
-                    sid: target.sid || null,
-                    name: target.name || 'ผู้ฟัง',
-                    kickedAt: Date.now()
-                });
-            }
-
-            // ลบเพลงที่คนนี้ขอออกจากคิวด้วยหากต้องการให้สะอาด
-            if (Array.isArray(roomState.queue)) {
-                roomState.queue = roomState.queue.filter(
-                    s => !(target.sid && s.requesterSid === target.sid) && !(target.name && s.requestedBy === target.name)
-                );
-            }
-
-            if (target.peerId && hostConnections.has(target.peerId)) {
-                const conn = hostConnections.get(target.peerId);
-                try {
-                    if (conn && conn.open) {
-                        conn.send({ type: 'KICKED_FROM_ROOM', sid: target.sid, name: target.name });
-                    }
-                } catch (e) {}
-            }
-
-            broadcastRoomState();
-            renderAllUI();
-            showToast(`นำ "${target.name}" ออกจากห้องแล้ว`, 'info');
-        }
-
-        function unkickUserFromRoom(kickedIndex) {
-            if (!isAdminAuthenticated && !isHost) {
-                showToast('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่จัดการรายชื่อได้', 'error');
-                return;
-            }
-            if (!Array.isArray(roomState.kickedUsers) || kickedIndex < 0 || kickedIndex >= roomState.kickedUsers.length) {
-                return;
-            }
-            const restored = roomState.kickedUsers.splice(kickedIndex, 1)[0];
-            if (restored && restored.name) {
-                registerOrTouchMember(restored.name, restored.sid || null, null);
-            }
-            broadcastRoomState();
-            renderAllUI();
-            showToast(`อนุญาตให้ "${restored ? restored.name : ''}" กลับเข้าห้องได้แล้ว`, 'success');
-        }
-
-        function clearAllQueueAdmin() {
-            if (!isAdminAuthenticated && !isHost) {
-                showToast('กรุณาเข้าสู่ระบบ Admin ก่อนครับ', 'error');
-                return;
-            }
-            roomState.queue = [];
-            broadcastRoomState();
-            renderAllUI();
-            showToast('ล้างคิวเพลงทั้งหมดแล้ว', 'info');
-        }
-
-        function handleAdminLoginSubmit(event) {
-            event.preventDefault();
-            const input = document.getElementById('admin-passcode-input');
-            const code = String(input ? input.value : '').trim();
-            if (code !== ADMIN_PASSCODE) {
-                showToast('รหัสผ่าน Admin ไม่ถูกต้อง', 'error');
-                return;
-            }
-            isAdminAuthenticated = true;
-            if (input) input.value = '';
-            renderAllUI();
-            showToast('สวัสดี รณกร', 'success');
-        }
-
-        function logoutAdmin() {
-            isAdminAuthenticated = false;
-            renderAllUI();
-            showToast('ออกจากระบบ Admin แล้ว', 'info');
         }
 
         function broadcastRoomState() {
             roomState.updatedAt = Date.now();
             roomState.onlineCount = Math.max(1, hostConnections.size + 1);
-            try {
-                localStorage.setItem(`${ROOM_PREFIX}${getRoomCode()}`, JSON.stringify(roomState));
-            } catch (e) {}
+            saveRoomSnapshot(roomState);
             if (syncChannel) {
                 try {
                     syncChannel.postMessage({ type: 'STATE_SYNC', state: roomState });
@@ -1185,79 +1150,183 @@
             });
         }
 
-        function initHostMode() {
-            isHost = true;
-            const code = getRoomCode();
-            try {
-                const raw = localStorage.getItem(`${ROOM_PREFIX}${code}`);
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    if (parsed && typeof parsed === 'object') {
-                        roomState = {
-                            roomCode: code,
-                            nowPlaying: parsed.nowPlaying || null,
-                            queue: Array.isArray(parsed.queue) ? parsed.queue : [],
-                            members: Array.isArray(parsed.members) ? parsed.members : [],
-                            kickedUsers: Array.isArray(parsed.kickedUsers) ? parsed.kickedUsers : [],
-                            onlineCount: 1,
-                            updatedAt: Date.now()
-                        };
+        function setupSyncChannelForRoom(code) {
+            if (!('BroadcastChannel' in window)) return;
+            if (syncChannel) {
+                try { syncChannel.close(); } catch (e) {}
+            }
+            syncChannel = new BroadcastChannel(`${ROOM_PREFIX}${code}`);
+            syncChannel.onmessage = (ev) => {
+                const msg = ev.data;
+                if (!msg || typeof msg !== 'object') return;
+                if (msg.type === 'STATE_SYNC' && msg.state) {
+                    if (!isHost || (msg.state.updatedAt && msg.state.updatedAt > roomState.updatedAt)) {
+                        applyIncomingState(msg.state);
                     }
+                } else if (msg.type === 'ADD_SONG' && msg.payload && isHost) {
+                    enqueueSongOnHost(msg.payload);
+                } else if (msg.type === 'REGISTER_MEMBER' && msg.payload && isHost) {
+                    registerOrTouchMember(msg.payload.name, msg.payload.sid, null);
+                    broadcastRoomState();
+                    renderAllUI();
                 }
-            } catch (e) {}
+            };
+        }
 
-            if ('BroadcastChannel' in window) {
-                if (syncChannel) syncChannel.close();
-                syncChannel = new BroadcastChannel(`${ROOM_PREFIX}${code}`);
-                syncChannel.onmessage = (ev) => {
-                    const msg = ev.data;
-                    if (!msg) return;
-                    if (msg.type === 'ADD_SONG' && msg.payload) {
-                        enqueueSongOnHost(msg.payload);
-                    } else if (msg.type === 'REGISTER_MEMBER' && msg.payload) {
-                        registerOrTouchMember(msg.payload.name, msg.payload.sid, null);
-                        broadcastRoomState();
-                        renderAllUI();
-                    } else if (msg.type === 'STATE_SYNC' && msg.state && !isHost) {
-                        roomState = msg.state;
-                        checkIfCurrentUserKicked();
-                        renderAllUI();
+        function connectClientToHost(sendPendingMember = false) {
+            if (isHost || typeof Peer === 'undefined') return;
+            const code = getRoomCode();
+            const hostPeerId = `${ROOM_PREFIX}${code}`;
+
+            if (clientConn && clientConn.open) {
+                if (sendPendingMember && getSavedGuestName()) {
+                    clientConn.send({
+                        type: 'REGISTER_MEMBER',
+                        payload: { sid: getClientSessionId(), name: getSavedGuestName() }
+                    });
+                }
+                return;
+            }
+
+            if (!peer || peer.destroyed) {
+                peer = new Peer(undefined, { debug: 0 });
+                peer.on('open', () => {
+                    connectClientToHost(sendPendingMember);
+                });
+                peer.on('error', () => {
+                    scheduleClientReconnect();
+                });
+                return;
+            }
+
+            if (!peer.id) return;
+
+            try {
+                const conn = peer.connect(hostPeerId, { reliable: true });
+                clientConn = conn;
+                conn.on('open', () => {
+                    if (clientReconnectTimer) {
+                        clearTimeout(clientReconnectTimer);
+                        clientReconnectTimer = null;
                     }
+                    const savedName = getSavedGuestName();
+                    if (savedName) {
+                        conn.send({
+                            type: 'REGISTER_MEMBER',
+                            payload: { sid: getClientSessionId(), name: savedName }
+                        });
+                    }
+                    conn.send({ type: 'REQUEST_STATE' });
+                });
+                conn.on('data', (data) => {
+                    if (!data || typeof data !== 'object') return;
+                    if (data.type === 'STATE_SYNC' && data.state) {
+                        applyIncomingState(data.state);
+                    } else if (data.type === 'KICKED_FROM_ROOM') {
+                        const mySid = getClientSessionId();
+                        const myName = getSavedGuestName().toLowerCase();
+                        if ((data.sid && data.sid === mySid) || (data.name && data.name.toLowerCase() === myName)) {
+                            isKicked = true;
+                            currentMode = 'guest';
+                            showToast('คุณถูกผู้ดูแลระบบนำออกจากห้องชั่วคราว', 'error');
+                            renderAllUI();
+                        }
+                    }
+                });
+                conn.on('close', () => {
+                    clientConn = null;
+                    scheduleClientReconnect();
+                });
+                conn.on('error', () => {
+                    clientConn = null;
+                    scheduleClientReconnect();
+                });
+            } catch (e) {
+                scheduleClientReconnect();
+            }
+        }
+
+        function scheduleClientReconnect() {
+            if (isHost || clientReconnectTimer) return;
+            clientReconnectTimer = setTimeout(() => {
+                clientReconnectTimer = null;
+                connectClientToHost(false);
+            }, 3000);
+        }
+
+        function initHostMode(forceHostRole = false) {
+            const code = getRoomCode();
+            const snapshot = loadRoomSnapshot(code);
+            if (snapshot) {
+                roomState = {
+                    ...roomState,
+                    ...snapshot,
+                    roomCode: code
                 };
             }
+            setupSyncChannelForRoom(code);
 
-            if (typeof Peer !== 'undefined' && !peer) {
-                try {
-                    peer = new Peer(`${ROOM_PREFIX}${code}`);
-                    peer.on('connection', (conn) => {
-                        hostConnections.set(conn.peer, conn);
-                        roomState.onlineCount = hostConnections.size + 1;
-                        conn.on('open', () => {
-                            conn.send({ type: 'STATE_SYNC', state: roomState });
-                            renderAllUI();
-                        });
-                        conn.on('data', (data) => {
-                            if (!data || typeof data !== 'object') return;
-                            if (data.type === 'ADD_SONG' && data.payload) {
-                                enqueueSongOnHost(data.payload);
-                            } else if (data.type === 'REGISTER_MEMBER' && data.payload) {
-                                registerOrTouchMember(data.payload.name, data.payload.sid, conn.peer);
+            if (forceHostRole) {
+                isHost = true;
+                if (peer && !peer.destroyed && !isPeerHostRegistered) {
+                    try { peer.destroy(); } catch (e) {}
+                    peer = null;
+                }
+                if (typeof Peer !== 'undefined' && !isPeerHostRegistered) {
+                    try {
+                        peer = new Peer(`${ROOM_PREFIX}${code}`, { debug: 0 });
+                        isPeerHostRegistered = true;
+                        peer.on('connection', (conn) => {
+                            hostConnections.set(conn.peer, conn);
+                            roomState.onlineCount = hostConnections.size + 1;
+                            conn.on('open', () => {
                                 broadcastRoomState();
                                 renderAllUI();
-                            }
+                            });
+                            conn.on('data', (data) => {
+                                if (!data || typeof data !== 'object') return;
+                                if (data.type === 'REQUEST_STATE') {
+                                    conn.send({ type: 'STATE_SYNC', state: roomState });
+                                } else if (data.type === 'ADD_SONG' && data.payload) {
+                                    enqueueSongOnHost(data.payload);
+                                } else if (data.type === 'REGISTER_MEMBER' && data.payload) {
+                                    registerOrTouchMember(data.payload.name, data.payload.sid, conn.peer);
+                                    broadcastRoomState();
+                                    renderAllUI();
+                                }
+                            });
+                            conn.on('close', () => {
+                                hostConnections.delete(conn.peer);
+                                roomState.onlineCount = Math.max(1, hostConnections.size + 1);
+                                broadcastRoomState();
+                                renderAllUI();
+                            });
                         });
-                        conn.on('close', () => {
-                            hostConnections.delete(conn.peer);
-                            roomState.onlineCount = Math.max(1, hostConnections.size + 1);
-                            renderAllUI();
+                        peer.on('error', () => {
+                            isPeerHostRegistered = false;
                         });
-                    });
-                } catch (e) {}
+                    } catch (e) {}
+                }
+                if (roomState.nowPlaying) {
+                    playVideoById(roomState.nowPlaying);
+                }
+            } else {
+                isHost = false;
+                connectClientToHost(true);
             }
 
-            if (roomState.nowPlaying) {
-                playVideoById(roomState.nowPlaying);
+            if (!statePollTimer) {
+                statePollTimer = setInterval(() => {
+                    const latest = loadRoomSnapshot(getRoomCode());
+                    if (latest && latest.updatedAt && latest.updatedAt > roomState.updatedAt) {
+                        applyIncomingState(latest);
+                    }
+                    if (!isHost && (!clientConn || !clientConn.open)) {
+                        connectClientToHost(false);
+                    }
+                }, 1500);
             }
+
             renderAllUI();
         }
 
@@ -1271,6 +1340,9 @@
                 return;
             }
             currentMode = mode;
+            if (mode === 'host') {
+                initHostMode(true);
+            }
             renderAllUI();
         }
 
@@ -1391,6 +1463,10 @@
             if (npReq) npReq.textContent = np ? `ขอโดย: ${np.requestedBy}` : 'ยังไม่มีเพลง';
             if (guestNpSummary) guestNpSummary.textContent = np ? `กำลังเล่น: ${np.title} (${np.requestedBy})` : 'กำลังเล่น: ยังไม่มีเพลง';
 
+            if (currentMode === 'host') {
+                playVideoById(np);
+            }
+
             const countLabel = `${roomState.queue.length}/${MAX_QUEUE_SONGS} เพลง`;
             const gCount = document.getElementById('guest-queue-count');
             const aCount = document.getElementById('admin-queue-count');
@@ -1431,6 +1507,18 @@
                 urlInput.addEventListener('input', updateLiveLinkPreview);
             }
 
+            window.addEventListener('storage', (ev) => {
+                const targetKey = `${ROOM_PREFIX}${getRoomCode()}`;
+                if (ev.key === targetKey && ev.newValue) {
+                    try {
+                        const parsed = JSON.parse(ev.newValue);
+                        if (parsed && (!parsed.updatedAt || parsed.updatedAt >= roomState.updatedAt)) {
+                            applyIncomingState(parsed);
+                        }
+                    } catch (e) {}
+                }
+            });
+
             updateCarClock();
             setInterval(updateCarClock, 1000);
 
@@ -1447,11 +1535,14 @@
             initHostMode();
 
             if (params.get('admin') === '1' || params.get('a') === '1') {
+                initHostMode(false);
                 switchMode('admin');
             } else if (params.get('host') === '1') {
+                initHostMode(false);
                 requestHostModeWithCode();
                 switchMode('guest');
             } else {
+                initHostMode(false);
                 switchMode('guest');
                 if (!getSavedGuestName()) {
                     openGuestNameModal(true);
@@ -1461,3 +1552,4 @@
     </script>
 </body>
 </html>
+```
