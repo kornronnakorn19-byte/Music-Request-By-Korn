@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ห้อง 1425 • ระบบคิวเพลง YouTube และคุมจอหลัก</title>
+    <title>ห้อง 1425 • ระบบคิวเพลง YouTube </title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -121,6 +121,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 .react-fly{position:fixed;bottom:0;z-index:90;font-size:64px;text-align:center;pointer-events:none;animation:rise 3s ease-out forwards}
 .react-fly small{display:block;font-size:14px}
 @keyframes rise{to{transform:translateY(-70vh);opacity:0}}
+.avatar{width:40px;height:40px;border-radius:50%;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.18);font-weight:700;flex-shrink:0}
 #festive{position:fixed;inset:0;pointer-events:none;z-index:30;opacity:.75}
 #admin-dashboard>.liquid-glass{background:none;border:0;border-top:1px solid rgba(255,255,255,.14);border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 #admin-dashboard>.liquid-glass:first-child{border-top:0}
@@ -141,7 +142,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     <div class="flex items-center gap-2 flex-wrap">
                         <span id="room-title" class="text-base font-extrabold tracking-tight text-white">ห้อง 1425</span>
                         <span id="role-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-                                         • ขอเพลง
+                            • ขอเพลง
                         </span>
                     </div>
                     <p id="room-subtitle" class="text-xs text-zinc-400">ชื่อห้อง: 1425 • โหมดพร้อมใช้งาน</p>
@@ -289,6 +290,11 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                             <div class="top3 space-y-1 text-sm"></div>
                         </div>
 
+                        <div class="rounded-3xl liquid-glass p-5 space-y-2">
+                            <h3 class="text-sm font-extrabold">คนในห้อง</h3>
+                            <div class="people flex flex-wrap gap-2"></div>
+                        </div>
+
                         <!-- คิวเพลงถัดไปบนหน้าจอหลัก -->
                         <div class="rounded-3xl liquid-glass p-5 space-y-3">
                             <div class="flex items-center justify-between">
@@ -347,6 +353,11 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 </form>
             </div>
 
+            <div class="rounded-3xl liquid-glass p-5 space-y-2">
+                <h3 class="text-base font-extrabold">คนในห้อง</h3>
+                <label class="inline-block liquid-btn px-4 py-2 text-xs font-bold cursor-pointer">📷 เปลี่ยนรูปโปรไฟล์<input type="file" accept="image/*" class="hidden" onchange="pickAvatar(this)"></label>
+                <div class="people flex flex-wrap gap-2"></div>
+            </div>
             <div class="rounded-3xl liquid-glass p-5 space-y-3">
                 <h3 class="text-base font-extrabold">ส่งอีโมจิขึ้นจอ</h3>
                 <div id="react-bar" class="flex flex-wrap gap-2"></div>
@@ -413,6 +424,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                         </button>
                         <button onclick="removeSelected()" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold">🗑 ลบที่เลือก</button>
                         <button onclick="adminSend('FIREWORKS', {})" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold">🎆 จุดพลุ</button>
+                        <button onclick="if (confirm('รีเซ็ตห้อง? คิว อันดับ ประกาศ และรายชื่อแบนจะหายทั้งหมด')) adminSend('RESET_ROOM', {})" type="button" class="px-3.5 py-2 rounded-full liquid-btn-rose text-xs font-semibold">♻️ รีเซ็ตห้อง</button>
                         <button id="btn-noreact" onclick="adminSend('SET_NOREACT', { noReact: !roomState.noReact })" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold"></button>
                         <button id="btn-closed" onclick="adminSend('SET_CLOSED', { closed: !roomState.closed })" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold"></button>
                         <button onclick="logoutAdmin()" type="button"
@@ -486,7 +498,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                         </button>
                         <button onclick="clearAnnouncementAdmin()" type="button"
                             class="px-4 py-2.5 rounded-2xl liquid-btn text-xs font-bold shrink-0">
-                            ลบประกาศ
+                              ลบประกาศ
                         </button>
                     </form>
                 </div>
@@ -542,7 +554,8 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                         บันทึกชื่อ
                     </button>
                 </div>
-            </form>
+            <label class="block text-xs cursor-pointer">📷 รูปโปรไฟล์ (ไม่บังคับ)<input type="file" accept="image/*" class="block w-full mt-1" onchange="pickAvatar(this)"></label>
+</form>
         </div>
     </div>
 
@@ -784,13 +797,61 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             localStorage.setItem('music_device_id', deviceId);
         } catch (_) {}
 
+        // ==================== รูปโปรไฟล์ ====================
+        let avatar = '';
+        try { avatar = localStorage.getItem('music_avatar') || ''; } catch (_) {}
+        const safeAvatar = (v) => typeof v === 'string' && v.length < 20000 && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : '';
+        function avatarEl(src, name) {
+            const ok = safeAvatar(src);
+            const el = document.createElement(ok ? 'img' : 'span');
+            if (ok) { el.src = ok; el.alt = name; }
+            else el.textContent = String(name || '?').slice(0, 1);
+            el.className = 'avatar';
+            return el;
+        }
+        function pickAvatar(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const img = new Image();
+            img.onload = () => {
+                const c = document.createElement('canvas');
+                c.width = c.height = 96;
+                const side = Math.min(img.width, img.height);
+                c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 96, 96);
+                avatar = c.toDataURL('image/jpeg', 0.75);
+                URL.revokeObjectURL(img.src);
+                try { localStorage.setItem('music_avatar', avatar); } catch (_) {}
+                showToast('บันทึกรูปโปรไฟล์แล้ว', 'success');
+                sayHello();
+                renderPeople();
+            };
+            img.onerror = () => showToast('เปิดรูปนี้ไม่ได้ ลองรูปอื่น', 'error');
+            img.src = URL.createObjectURL(file);
+        }
+        function renderPeople() {
+            let people = roomState.members || [];
+            if (!isHostActive() && !people.length && requesterName) people = [{ name: requesterName, avatar }];
+            document.querySelectorAll('.people').forEach((box) => {
+                box.textContent = people.length ? '' : 'ยังไม่มีคนเข้าห้อง';
+                people.forEach((m) => {
+                    const item = document.createElement('div');
+                    item.className = 'flex flex-col items-center text-xs w-16';
+                    const label = document.createElement('span');
+                    label.className = 'truncate w-full text-center';
+                    label.textContent = m.name;
+                    item.append(avatarEl(m.avatar, m.name), label);
+                    box.appendChild(item);
+                });
+            });
+        }
+
         function sayHello() {
             if (clientHostConn && clientHostConn.open) {
-                clientHostConn.send({ type: 'HELLO', name: requesterName, deviceId });
+                clientHostConn.send({ type: 'HELLO', name: requesterName, deviceId, avatar });
             }
         }
         function updateMembers() {
-            roomState.members = hostConnections.filter((c) => c.user).map((c) => ({ id: c.peer, name: c.user.name, muted: mutedDevices.has(c.user.deviceId) }));
+            roomState.members = hostConnections.filter((c) => c.user).map((c) => ({ id: c.peer, name: c.user.name, muted: mutedDevices.has(c.user.deviceId), avatar: c.user.avatar }));
             persistAndBroadcastState();
             renderAdminMembers();
         }
@@ -894,6 +955,17 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     roomState.banned = bannedList();
                     kickConnection(target);
                 }
+                return;
+            }
+
+            if (command === 'RESET_ROOM') {
+                Object.assign(roomState, { queue: [], nowPlaying: null, stats: {}, total: 0, announcement: '', theme: 'auto', closed: false, noReact: false, banned: [] });
+                bannedDevices.clear();
+                mutedDevices.clear();
+                selectedSongs.clear();
+                stopHostPlayer();
+                updateMembers();
+                renderAllUI();
                 return;
             }
 
@@ -1080,7 +1152,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                             if (!data || typeof data !== 'object') return;
                             if (!hostConnections.includes(conn)) return;
                             if (data.type === 'HELLO') {
-                                conn.user = { deviceId: String(data.deviceId), name: cleanName(data.name || 'ยังไม่ได้ลงชื่อ').slice(0, 40) };
+                                conn.user = { deviceId: String(data.deviceId), name: cleanName(data.name || 'ยังไม่ได้ลงชื่อ').slice(0, 40), avatar: safeAvatar(data.avatar) };
                                 if (bannedDevices.has(conn.user.deviceId)) kickConnection(conn);
                                 else updateMembers();
                             } else if (data.type === 'REACT') {
@@ -1466,7 +1538,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 sendAdminCommandToHost('SET_MUTE', { muted: nextMuted });
                 showToast(nextMuted ? 'ส่งคำสั่งปิดเสียงจอหลักแล้ว' : 'ส่งคำสั่งเปิดเสียงจอหลักแล้ว', 'info');
             }
-        }
+                  }
 
         function dismissAnnouncementLocal() {
             dismissedAnnouncementId = Number(roomState.announcementId) || 1;
@@ -1511,7 +1583,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
             const setBtnStyle = (btn, active) => {
                 if (!btn) return;
-                 btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold ${active ? 'liquid-btn-active' : 'liquid-btn'}`;
+                btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold ${active ? 'liquid-btn-active' : 'liquid-btn'}`;
             };
 
             setBtnStyle(btnHost, currentMode === 'host');
@@ -1945,6 +2017,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             renderAdminPlaybackControls();
             renderOnlineCount();
             renderAdminMembers();
+            renderPeople();
         }
 
         function renderQueueUI() {
@@ -2113,7 +2186,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 row.className = 'rounded-2xl bg-white/5 border border-white/10 px-4 py-2.5 flex items-center justify-between gap-3';
                 const name = document.createElement('span');
                 name.textContent = m.name + (m.id === myId ? ' (เครื่องนี้)' : '');
-                row.appendChild(name);
+                row.append(avatarEl(m.avatar, m.name), name);
                 if (m.id !== myId) {
                     const btn = document.createElement('button');
                     btn.type = 'button';
