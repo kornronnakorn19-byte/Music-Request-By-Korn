@@ -141,7 +141,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     <div class="flex items-center gap-2 flex-wrap">
                         <span id="room-title" class="text-base font-extrabold tracking-tight text-white">ห้อง 1425</span>
                         <span id="role-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-                            • ขอเพลง
+                                         • ขอเพลง
                         </span>
                     </div>
                     <p id="room-subtitle" class="text-xs text-zinc-400">ชื่อห้อง: 1425 • โหมดพร้อมใช้งาน</p>
@@ -411,6 +411,9 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                             class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold">
                             ล้างคิวทั้งหมด
                         </button>
+                        <button onclick="removeSelected()" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold">🗑 ลบที่เลือก</button>
+                        <button onclick="adminSend('FIREWORKS', {})" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold">🎆 จุดพลุ</button>
+                        <button id="btn-noreact" onclick="adminSend('SET_NOREACT', { noReact: !roomState.noReact })" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold"></button>
                         <button id="btn-closed" onclick="adminSend('SET_CLOSED', { closed: !roomState.closed })" type="button" class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold"></button>
                         <button onclick="logoutAdmin()" type="button"
                             class="px-3.5 py-2 rounded-full liquid-btn text-xs font-semibold text-rose-300">
@@ -476,7 +479,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     </div>
                     <form onsubmit="handleAdminAnnouncementSubmit(event)" class="flex flex-col sm:flex-row gap-2.5">
                         <input id="admin-announcement-input" type="text" maxlength="200"
-                            placeholder="พิมพ์ข้อความประกาศ เช่น แวะปั๊มหน้า 5 นาทีครับ"
+                            placeholder="พิมพ์ข้อความประกาศ เช่น แวะปั๊มหน้า 5 นาที"
                             class="flex-1 px-4 py-2.5 rounded-2xl liquid-input text-sm" />
                         <button type="submit" class="px-5 py-2.5 rounded-2xl liquid-btn-rose text-xs font-bold shrink-0">
                             ขึ้นประกาศ
@@ -664,6 +667,8 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                         muted: Boolean(parsed.muted),
                         theme: parsed.theme || 'auto',
                         closed: Boolean(parsed.closed),
+                        noReact: Boolean(parsed.noReact),
+                        total: Number(parsed.total) || 0,
                         stats: parsed.stats || {},
                         updatedAt: Number(parsed.updatedAt) || Date.now()
                     };
@@ -715,8 +720,10 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 muted: Boolean(incomingState.muted),
                 theme: incomingState.theme || 'auto',
                 closed: Boolean(incomingState.closed),
+                noReact: Boolean(incomingState.noReact),
                 stats: incomingState.stats || {},
                 members: Array.isArray(incomingState.members) ? incomingState.members : [],
+                banned: Array.isArray(incomingState.banned) ? incomingState.banned : [],
                 updatedAt: incomingTime || Date.now()
             };
 
@@ -747,13 +754,30 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 clientHostConn.send(msg);
                 return true;
             }
-            showToast('ยังไม่ได้เชื่อมต่อจอหลัก ลองอีกครั้งในสักครู่ครับ', 'error');
+            // คำสั่งพวกลูกเล่นใช้บนเครื่องนี้ได้เลย แม้ยังไม่ต่อจอหลัก
+            if (['FIREWORKS', 'SET_THEME', 'SET_NOREACT', 'SET_ANNOUNCEMENT', 'CLEAR_ANNOUNCEMENT'].includes(command)) {
+                if (command === 'FIREWORKS') showFireworks();
+                if (command === 'SET_THEME') roomState.theme = payload.theme;
+                if (command === 'SET_NOREACT') roomState.noReact = Boolean(payload.noReact);
+                if (command === 'SET_ANNOUNCEMENT') {
+                    roomState.announcement = payload.announcement;
+                    roomState.announcementId = payload.announcementId;
+                }
+                if (command === 'CLEAR_ANNOUNCEMENT') roomState.announcement = '';
+                renderAllUI();
+                return true;
+            }
+            showToast('ยังไม่ได้เชื่อมต่อจอหลัก ลองอีกครั้งในสักครู่', 'error');
             return false;
         }
 
         let reconnectTimer = null;
         let kicked = false;
-        const bannedDevices = new Set();
+        const bannedDevices = new Map();
+        const mutedDevices = new Set();
+        const selectedSongs = new Set();
+        let banMinutes = 0;
+        const bannedList = () => [...bannedDevices.values()];
         let deviceId = Math.random().toString(36).slice(2);
         try {
             deviceId = localStorage.getItem('music_device_id') || deviceId;
@@ -766,7 +790,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             }
         }
         function updateMembers() {
-            roomState.members = hostConnections.filter((c) => c.user).map((c) => ({ id: c.peer, name: c.user.name }));
+            roomState.members = hostConnections.filter((c) => c.user).map((c) => ({ id: c.peer, name: c.user.name, muted: mutedDevices.has(c.user.deviceId) }));
             persistAndBroadcastState();
             renderAdminMembers();
         }
@@ -781,7 +805,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
         function showKicked() {
             kicked = true;
             clearTimeout(reconnectTimer);
-            document.body.innerHTML = '<p style="padding:40px;text-align:center;font-size:20px">คุณถูกผู้ดูแลเชิญออกจากห้องแล้ว</p>';
+            document.body.innerHTML = '<p style="padding:40px;text-align:center;font-size:20px">คุณถูกผู้ดูแลเชิญออกจากห้องแล้ว<br><small>ถ้าปลดแบนแล้ว ให้รีเฟรชหน้านี้</small></p>';
             if (peerInstance) peerInstance.destroy();
         }
         function scheduleReconnect() {
@@ -798,10 +822,16 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 const exists = roomState.queue.some((item) => String(item.id) === String(payload.song.id));
                 if (roomState.closed) return;
                 if (!exists) {
-                    const who = String(payload.song.requestedBy || 'ผู้ฟัง').slice(0, 40);
+                    const who = cleanName(payload.song.requestedBy || 'ผู้ฟัง').slice(0, 40);
+                    payload.song.requestedBy = who;
                     roomState.stats = Object.assign({}, roomState.stats);
                     roomState.stats[who] = (Object.prototype.hasOwnProperty.call(roomState.stats, who) ? roomState.stats[who] : 0) + 1;
                     roomState.queue.push(payload.song);
+                    roomState.total = (roomState.total || 0) + 1;
+                    if (roomState.total % 10 === 0) {
+                        showFireworks();
+                        hostConnections.forEach((c) => { if (c.open) c.send({ type: 'FIREWORKS' }); });
+                    }
                 }
                 if (!roomState.nowPlaying) {
                     const firstSong = roomState.queue.shift();
@@ -837,12 +867,60 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 return;
             }
 
+            if (command === 'UNBAN') {
+                for (const [id, info] of bannedDevices) {
+                    if (info.key === payload.key) bannedDevices.delete(id);
+                }
+                roomState.banned = bannedList();
+                persistAndBroadcastState();
+                renderAllUI();
+                return;
+            }
+
             if (command === 'KICK') {
                 const target = hostConnections.find((c) => c.peer === payload.peerId);
                 if (target && target.user) {
-                    bannedDevices.add(target.user.deviceId);
+                    const minutes = Number(payload.minutes) || 0;
+                    const id = target.user.deviceId;
+                    const info = { key: target.peer, name: target.user.name, until: minutes ? Date.now() + minutes * 60000 : 0 };
+                    bannedDevices.set(id, info);
+                    if (minutes) setTimeout(() => {
+                        if (bannedDevices.get(id) !== info) return;
+                        bannedDevices.delete(id);
+                        roomState.banned = bannedList();
+                        persistAndBroadcastState();
+                        renderAllUI();
+                    }, minutes * 60000);
+                    roomState.banned = bannedList();
                     kickConnection(target);
                 }
+                return;
+            }
+
+            if (command === 'REMOVE_MANY') {
+                const ids = new Set((payload.ids || []).map(String));
+                roomState.queue = roomState.queue.filter((i) => !ids.has(String(i.id)));
+                persistAndBroadcastState();
+                renderAllUI();
+                return;
+            }
+
+            if (command === 'FIREWORKS') return launchFireworks();
+
+            if (command === 'MUTE_USER') {
+                const target = hostConnections.find((c) => c.peer === payload.peerId);
+                if (target && target.user) {
+                    const id = target.user.deviceId;
+                    mutedDevices.has(id) ? mutedDevices.delete(id) : mutedDevices.add(id);
+                    updateMembers();
+                }
+                return;
+            }
+
+            if (command === 'SET_NOREACT') {
+                roomState.noReact = Boolean(payload.noReact);
+                persistAndBroadcastState();
+                renderAllUI();
                 return;
             }
 
@@ -979,6 +1057,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                         renderOnlineCount();
                     });
                     roomState.members = [];
+                    roomState.banned = bannedList();
                     const hostPeer = peerInstance;
                     hostPeer.on('error', () => {
                         if (peerInstance === hostPeer && (hostPeer.destroyed || hostPeer.disconnected)) scheduleReconnect();
@@ -1001,11 +1080,11 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                             if (!data || typeof data !== 'object') return;
                             if (!hostConnections.includes(conn)) return;
                             if (data.type === 'HELLO') {
-                                conn.user = { deviceId: String(data.deviceId), name: String(data.name || 'ยังไม่ได้ลงชื่อ').slice(0, 40) };
+                                conn.user = { deviceId: String(data.deviceId), name: cleanName(data.name || 'ยังไม่ได้ลงชื่อ').slice(0, 40) };
                                 if (bannedDevices.has(conn.user.deviceId)) kickConnection(conn);
                                 else updateMembers();
                             } else if (data.type === 'REACT') {
-                                showReaction(data.emoji, conn.user ? conn.user.name : '', conn);
+                                if (conn.user && !mutedDevices.has(conn.user.deviceId)) showReaction(data.emoji, conn.user.name, conn);
                             } else if (data.type === 'ADMIN_COMMAND') {
                                 handleAdminCommandOnHost(data.command, data.payload || {});
                             } else if (data.type === 'REQUEST_STATE_SYNC') {
@@ -1039,6 +1118,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                         });
                         conn.on('data', (data) => {
                             if (data && data.type === 'KICKED') return showKicked();
+                            if (data && data.type === 'FIREWORKS') return showFireworks();
                             if (data && data.type === 'REACTION') return showReaction(data.emoji, data.name, data.name);
                             if (data && data.type === 'ROOM_STATE_SYNC' && data.state) {
                                 applyIncomingState(data.state);
@@ -1139,7 +1219,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                             }
                         },
                         onError: () => {
-                            showToast('ไม่สามารถเล่นวิดีโอนี้ได้ ข้ามไปเพลงถัดไปครับ', 'error');
+                            showToast('ไม่สามารถเล่นวิดีโอนี้ได้ ข้ามไปเพลงถัดไป', 'error');
                             playNextSong(true);
                         }
                     }
@@ -1213,21 +1293,22 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             const videoId = extractYouTubeId(rawUrl);
 
             if (roomState.closed) {
-                showToast('ตอนนี้ปิดรับเพลงชั่วคราวครับ', 'info');
+                showToast('ตอนนี้ปิดรับเพลงชั่วคราว', 'info');
                 return;
             }
 
             if (!videoId) {
-                showToast('ลิงก์ YouTube ไม่ถูกต้อง กรุณาวางลิงก์ใหม่อีกครั้งครับ', 'error');
+                showToast('ลิงก์ YouTube ไม่ถูกต้อง กรุณาวางลิงก์ใหม่อีกครั้ง', 'error');
                 return;
             }
 
             if ([roomState.nowPlaying, ...roomState.queue].some((i) => i && i.videoId === videoId)) {
-                showToast('เพลงนี้อยู่ในคิวแล้วครับ', 'info');
+                showToast('เพลงนี้อยู่ในคิวแล้ว', 'info');
                 return;
             }
 
             const title = await fetchYouTubeTitle(videoId);
+            if (!confirm(`ส่งเพลงนี้เข้าคิวไหม?\n${title}`)) return;
             const songObj = {
                 id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
                 videoId,
@@ -1261,7 +1342,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     if (!isAutoEnded) showToast(`กำลังเล่น: ${nextSong.title}`, 'info');
                 } else {
                     stopHostPlayer();
-                    if (!isAutoEnded) showToast('หมดคิวเพลงแล้วครับ', 'info');
+                    if (!isAutoEnded) showToast('หมดคิวเพลงแล้ว', 'info');
                 }
             } else {
                 sendAdminCommandToHost('NEXT_SONG');
@@ -1271,7 +1352,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
         function clearAllQueueAdmin() {
             if (!isAdminAuthenticated) {
-                showToast('เฉพาะ Admin เท่านั้นที่ล้างคิวได้ครับ', 'error');
+                showToast('เฉพาะ Admin เท่านั้นที่ล้างคิวได้', 'error');
                 return;
             }
             if (isHostActive()) {
@@ -1284,13 +1365,13 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
         function playSongImmediatelyAdmin(songId) {
             if (!isAdminAuthenticated) {
-                showToast('เฉพาะ Admin เท่านั้นที่ใช้คำสั่งเล่นเพลงเลยได้ครับ', 'error');
+                showToast('เฉพาะ Admin เท่านั้นที่ใช้คำสั่งเล่นเพลงเลยได้', 'error');
                 return;
             }
             const queue = Array.isArray(roomState.queue) ? roomState.queue : [];
             const targetIndex = queue.findIndex((item) => String(item.id) === String(songId));
             if (targetIndex === -1) {
-                showToast('ไม่พบเพลงนี้ในคิวแล้วครับ', 'error');
+                showToast('ไม่พบเพลงนี้ในคิวแล้ว', 'error');
                 return;
             }
 
@@ -1313,13 +1394,13 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
         function handleAdminAnnouncementSubmit(event) {
             event.preventDefault();
             if (!isAdminAuthenticated) {
-                showToast('เฉพาะ Admin เท่านั้นที่ส่งประกาศได้ครับ', 'error');
+                showToast('เฉพาะ Admin เท่านั้นที่ส่งประกาศได้', 'error');
                 return;
             }
             const input = document.getElementById('admin-announcement-input');
             const text = input ? input.value.trim() : '';
             if (!text) {
-                showToast('กรุณาพิมพ์ข้อความประกาศก่อนครับ', 'error');
+                showToast('กรุณาพิมพ์ข้อความประกาศก่อน', 'error');
                 return;
             }
 
@@ -1338,7 +1419,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
         function clearAnnouncementAdmin() {
             if (!isAdminAuthenticated) {
-                showToast('เฉพาะ Admin เท่านั้นที่ลบประกาศได้ครับ', 'error');
+                showToast('เฉพาะ Admin เท่านั้นที่ลบประกาศได้', 'error');
                 return;
             }
             if (isHostActive()) {
@@ -1351,7 +1432,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
         function adminControlPlayback(action) {
             if (!isAdminAuthenticated) {
-                showToast('เฉพาะ Admin เท่านั้นที่คุมการเล่นเพลงได้ครับ', 'error');
+                showToast('เฉพาะ Admin เท่านั้นที่คุมการเล่นเพลงได้', 'error');
                 return;
             }
             const normalized = action === 'PAUSE' ? 'PAUSE' : 'PLAY';
@@ -1375,7 +1456,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
         function adminToggleMute() {
             if (!isAdminAuthenticated) {
-                showToast('เฉพาะ Admin เท่านั้นที่ปิด/เปิดเสียงจอหลักได้ครับ', 'error');
+                showToast('เฉพาะ Admin เท่านั้นที่ปิด/เปิดเสียงจอหลักได้', 'error');
                 return;
             }
             const nextMuted = !roomState.muted;
@@ -1430,7 +1511,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
 
             const setBtnStyle = (btn, active) => {
                 if (!btn) return;
-                btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold ${active ? 'liquid-btn-active' : 'liquid-btn'}`;
+                 btn.className = `px-3.5 py-1.5 rounded-full text-xs font-bold ${active ? 'liquid-btn-active' : 'liquid-btn'}`;
             };
 
             setBtnStyle(btnHost, currentMode === 'host');
@@ -1484,7 +1565,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     playVideoById(roomState.nowPlaying);
                 }
             } else {
-                showToast('รหัสผ่านหน้าจอหลักไม่ถูกต้องครับ', 'error');
+                showToast('รหัสผ่านหน้าจอหลักไม่ถูกต้อง', 'error');
                 if (input) {
                     input.value = '';
                     input.focus();
@@ -1518,7 +1599,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 renderAllUI();
                 showToast('เข้าสู่ระบบ Admin สำเร็จ', 'success');
             } else {
-                showToast('รหัสผ่าน Admin ไม่ถูกต้องครับ', 'error');
+                showToast('รหัสผ่าน Admin ไม่ถูกต้อง', 'error');
                 if (input) {
                     input.value = '';
                     input.focus();
@@ -1563,7 +1644,11 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             const input = document.getElementById('requester-name-input');
             const nameVal = input ? input.value.trim() : '';
             if (!nameVal) {
-                showToast('กรุณากรอกชื่อก่อนบันทึกครับ', 'error');
+                showToast('กรุณากรอกชื่อก่อนบันทึก', 'error');
+                return;
+            }
+            if (hasBadWord(nameVal)) {
+                showToast('ชื่อมีคำไม่สุภาพ ลองชื่ออื่น', 'error');
                 return;
             }
             requesterName = nameVal;
@@ -1743,7 +1828,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
         const lastReact = new Map();
         const selfKey = {};
         function showReaction(emoji, name, sender) {
-            if (!REACTIONS.includes(emoji)) return;
+            if (roomState.noReact || !REACTIONS.includes(emoji)) return;
             if (Date.now() - (lastReact.get(sender) || 0) < COOLDOWN - 300) return;
             if (document.querySelectorAll('.react-fly').length >= 12) return;
             lastReact.set(sender, Date.now());
@@ -1764,6 +1849,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             }
         }
         function sendReaction(emoji) {
+            if (roomState.noReact) return showToast('ปิดอีโมจิชั่วคราว', 'info');
             showReaction(emoji, requesterName, selfKey); // ขึ้นบนเครื่องตัวเองทันที
             if (!isHostActive() && clientHostConn && clientHostConn.open) clientHostConn.send({ type: 'REACT', emoji });
             const buttons = document.querySelectorAll('#react-bar button');
@@ -1792,9 +1878,50 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                 });
             });
             document.getElementById('btn-closed').textContent = roomState.closed ? '▶ เปิดรับเพลง' : '⛔ ปิดรับเพลง';
+            document.getElementById('btn-noreact').textContent = roomState.noReact ? '😀 เปิดอีโมจิ' : '🚫 ปิดอีโมจิ';
+            document.getElementById('react-bar').style.filter = roomState.noReact ? 'grayscale(1) opacity(.4)' : '';
             const input = document.getElementById('youtube-url-input');
             input.disabled = Boolean(roomState.closed);
             input.placeholder = roomState.closed ? 'ปิดรับเพลงชั่วคราว' : 'วางลิงก์ YouTube เช่น https://youtu.be/...';
+        }
+
+        // ==================== กรองคำหยาบ และพลุ ====================
+        const BAD_WORDS = ['ควย', 'เหี้ย', 'เย็ด', 'สัส', 'หี', 'แตด', 'ระยำ', 'กะหรี่', 'fuck', 'shit', 'bitch', 'dick', 'pussy'];
+        const BAD_SKIP = ['หีบ']; // คำสุภาพที่มีคำหยาบซ่อนอยู่
+        function hasBadWord(text) {
+            let t = String(text).toLowerCase().replace(/[\s._*\-]/g, '');
+            BAD_SKIP.forEach((w) => { t = t.split(w).join('|'); });
+            return BAD_WORDS.some((w) => t.includes(w));
+        }
+        const cleanName = (name) => hasBadWord(name) ? '***' : String(name);
+
+        function showFireworks() {
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            const root = document.fullscreenElement || document.body;
+            [0.25, 0.5, 0.75].forEach((px, burst) => setTimeout(() => {
+                for (let i = 0; i < 18; i++) {
+                    const el = document.createElement('span');
+                    el.textContent = ['✨', '🎆', '⭐'][i % 3];
+                    el.style.cssText = `position:fixed;left:${px * 100}%;top:35%;z-index:95;pointer-events:none;font-size:24px`;
+                    root.appendChild(el);
+                    const angle = (i / 18) * Math.PI * 2;
+                    el.animate([
+                        { transform: 'translate(0,0)', opacity: 1 },
+                        { transform: `translate(${Math.cos(angle) * 160}px,${Math.sin(angle) * 160 + 60}px)`, opacity: 0 }
+                    ], { duration: 1400, easing: 'ease-out' }).onfinish = () => el.remove();
+                }
+            }, burst * 350));
+        }
+
+        function removeSelected() {
+            if (!selectedSongs.size) return showToast('ยังไม่ได้เลือกเพลง', 'info');
+            if (!confirm(`ลบ ${selectedSongs.size} เพลงที่เลือก?`)) return;
+            adminSend('REMOVE_MANY', { ids: [...selectedSongs] });
+            selectedSongs.clear();
+        }
+        function launchFireworks() {
+            showFireworks();
+            hostConnections.forEach((c) => { if (c.open) c.send({ type: 'FIREWORKS' }); });
         }
 
         function adminSend(command, payload) {
@@ -1893,7 +2020,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             if (!isAdminAuthenticated) {
                 listEl.innerHTML = `
                     <div class="rounded-2xl bg-white/5 border border-white/10 p-4 text-center text-xs text-zinc-400">
-                        กรุณาเข้าสู่ระบบ Admin ก่อนครับ
+                        กรุณาเข้าสู่ระบบ Admin ก่อน
                     </div>
                 `;
                 return;
@@ -1923,6 +2050,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                                 <p class="text-[11px] text-zinc-400 truncate">ขอโดย: ${escapeHtml(song.requestedBy || 'ผู้ฟัง')}</p>
                             </div>
                         </div>
+                        <input type="checkbox" class="w-5 h-5 shrink-0" aria-label="เลือกเพลง" ${selectedSongs.has(safeId) ? 'checked' : ''} onchange="this.checked ? selectedSongs.add('${safeId}') : selectedSongs.delete('${safeId}')">
                         <button onclick="adminSend('REMOVE_SONG', { songId: '${safeId}' })" type="button" class="px-3 py-2 liquid-btn text-xs font-bold shrink-0">ลบ</button>
                         <button onclick="playSongImmediatelyAdmin('${safeId}')" type="button"
                             class="px-3.5 py-2 rounded-xl liquid-btn-rose text-xs font-bold shrink-0">
@@ -1972,8 +2100,14 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
             if (!listEl || !isAdminAuthenticated) return;
             const myId = peerInstance && peerInstance.id;
             listEl.textContent = '';
+            const pick = document.createElement('select');
+            pick.className = 'px-3 py-2 mb-2 rounded-2xl liquid-input text-xs';
+            [[0, 'เตะแล้วแบนจนกว่าจะปลด'], [5, 'แบน 5 นาที'], [30, 'แบน 30 นาที'], [60, 'แบน 1 ชั่วโมง']].forEach(([v, t]) => pick.add(new Option(t, v)));
+            pick.value = banMinutes;
+            pick.onchange = () => { banMinutes = Number(pick.value); };
             const members = roomState.members || [];
-            if (!members.length) listEl.textContent = 'ยังไม่มีผู้ใช้อื่นเชื่อมต่อ';
+            listEl.appendChild(pick);
+            if (!members.length) listEl.append('ยังไม่มีผู้ใช้อื่นเชื่อมต่อ');
             members.forEach((m) => {
                 const row = document.createElement('div');
                 row.className = 'rounded-2xl bg-white/5 border border-white/10 px-4 py-2.5 flex items-center justify-between gap-3';
@@ -1985,9 +2119,28 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
                     btn.type = 'button';
                     btn.textContent = 'เตะออก';
                     btn.className = 'px-3 py-1.5 liquid-btn-rose text-xs font-bold';
-                    btn.onclick = () => adminSend('KICK', { peerId: m.id });
+                    btn.onclick = () => adminSend('KICK', { peerId: m.id, minutes: banMinutes });
+                    const mute = document.createElement('button');
+                    mute.type = 'button';
+                    mute.textContent = m.muted ? 'เปิดอีโมจิ' : 'ปิดอีโมจิ';
+                    mute.className = 'ml-auto px-3 py-1.5 liquid-btn text-xs font-bold';
+                    mute.onclick = () => adminSend('MUTE_USER', { peerId: m.id });
+                    row.appendChild(mute);
                     row.appendChild(btn);
                 }
+                listEl.appendChild(row);
+            });
+            (roomState.banned || []).forEach((x) => {
+                const row = document.createElement('div');
+                row.className = 'rounded-2xl bg-rose-500/10 border border-rose-400/30 px-4 py-2.5 flex items-center justify-between gap-3';
+                const name = document.createElement('span');
+                name.textContent = x.name + (x.until ? ` (แบนถึง ${new Date(x.until).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })})` : ' (ถูกแบน)');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = 'ปลดแบน';
+                btn.className = 'px-3 py-1.5 liquid-btn text-xs font-bold';
+                btn.onclick = () => adminSend('UNBAN', { key: x.key });
+                row.append(name, btn);
                 listEl.appendChild(row);
             });
         }
@@ -1996,6 +2149,7 @@ body.admin-bg{background:#000 url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQA
         window.addEventListener('DOMContentLoaded', () => {
             try {
                 requesterName = localStorage.getItem(NAME_STORAGE_KEY) || '';
+                if (hasBadWord(requesterName)) requesterName = '';
             } catch (_) {}
 
             loadSavedState();
